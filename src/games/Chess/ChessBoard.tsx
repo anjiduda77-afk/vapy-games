@@ -191,7 +191,7 @@ export default function ChessBoard({
               className={`relative flex items-center justify-center cursor-pointer transition-all duration-150
                 ${isLight ? theme.light : theme.dark}
                 ${isSelected ? 'ring-2 ring-cyan-400 ring-inset z-10' : ''}
-                ${isLastMoveSquare ? 'bg-cyan-500/20 !important' : ''}
+                ${isLastMoveSquare ? '!bg-cyan-500/20' : ''}
                 ${isCheckSquare ? 'bg-red-500/40 shadow-[inset_0_0_20px_rgba(239,68,68,0.5)]' : ''}
                 ${isHintFrom ? 'ring-2 ring-emerald-400/80 ring-inset' : ''}
                 ${isHintTo ? 'ring-2 ring-emerald-400/80 ring-inset' : ''}
@@ -250,7 +250,7 @@ export default function ChessBoard({
               {/* Rank labels */}
               {file === 0 && (
                 <span className="absolute top-0.5 left-1 text-[0.55rem] font-display font-bold text-cyan-400/50 pointer-events-none">
-                  {flipped ? rank + 1 : 8 - rank}
+                  {square[1]}
                 </span>
               )}
 

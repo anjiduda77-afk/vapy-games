@@ -17,9 +17,11 @@ interface Props {
   onJoinRoom: (roomId: string) => void;
   onCancel: () => void;
   currentRoom: any | null; // room data if in waiting state
+  loading?: boolean;
+  error?: string | null;
 }
 
-export default function MultiplayerLobby({ onCreateRoom, onJoinRoom, onCancel, currentRoom }: Props) {
+export default function MultiplayerLobby({ onCreateRoom, onJoinRoom, onCancel, currentRoom, loading = false, error = null }: Props) {
   const auth = useAuth();
   const profile = auth?.profile;
   const [view, setView] = useState<'main' | 'create' | 'join' | 'waiting'>('main');
@@ -152,8 +154,18 @@ export default function MultiplayerLobby({ onCreateRoom, onJoinRoom, onCancel, c
                   </div>
                 </div>
 
-                <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} onClick={handleCreate} className="w-full py-4 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-display font-black tracking-widest text-sm shadow-[0_0_20px_rgba(0,255,255,0.3)] hover:shadow-[0_0_30px_rgba(0,255,255,0.5)] transition-all">
-                  INITIALIZE LOBBY
+                {error && (
+                  <div className="mb-4 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/30 text-sm text-red-400 font-body text-center">
+                    ⚠️ {error}
+                  </div>
+                )}
+
+                <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} onClick={handleCreate} disabled={loading} className="w-full py-4 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-display font-black tracking-widest text-sm shadow-[0_0_20px_rgba(0,255,255,0.3)] hover:shadow-[0_0_30px_rgba(0,255,255,0.5)] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3">
+                  {loading ? (
+                    <><motion.div animate={{rotate:360}} transition={{repeat:Infinity,duration:1,ease:'linear'}} className="w-4 h-4 border-2 border-white border-t-transparent rounded-full"/>CONNECTING...</>
+                  ) : (
+                    'INITIALIZE LOBBY'
+                  )}
                 </motion.button>
               </motion.div>
             )}
@@ -178,13 +190,23 @@ export default function MultiplayerLobby({ onCreateRoom, onJoinRoom, onCancel, c
                     className="w-full bg-black/40 border-2 border-white/10 rounded-xl px-4 py-4 text-center text-3xl font-mono font-bold text-white tracking-[0.5em] focus:outline-none focus:border-purple-400 focus:shadow-[0_0_20px_rgba(168,85,247,0.3)] transition-all placeholder:text-white/10"
                   />
                   
+                  {error && (
+                    <div className="mb-4 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/30 text-sm text-red-400 font-body text-center">
+                      ⚠️ {error}
+                    </div>
+                  )}
+                  
                   <motion.button 
                     whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }} 
-                    disabled={joinCode.length < 6}
+                    disabled={joinCode.length < 6 || loading}
                     onClick={() => onJoinRoom(joinCode)}
-                    className="w-full mt-6 py-4 rounded-xl bg-purple-500 text-white font-display font-black tracking-widest text-sm shadow-[0_0_20px_rgba(168,85,247,0.3)] disabled:opacity-50 disabled:shadow-none transition-all"
+                    className="w-full mt-6 py-4 rounded-xl bg-purple-500 text-white font-display font-black tracking-widest text-sm shadow-[0_0_20px_rgba(168,85,247,0.3)] disabled:opacity-50 disabled:shadow-none transition-all flex items-center justify-center gap-3"
                   >
-                    JOIN MATCH
+                    {loading ? (
+                      <><motion.div animate={{rotate:360}} transition={{repeat:Infinity,duration:1,ease:'linear'}} className="w-4 h-4 border-2 border-white border-t-transparent rounded-full"/>JOINING...</>
+                    ) : (
+                      'JOIN MATCH'
+                    )}
                   </motion.button>
                 </div>
               </motion.div>

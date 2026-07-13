@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { MessageSquare, Send, Users, Wifi, WifiOff, Hash, Smile } from "lucide-react";
+import { MessageSquare, Send, Users, Wifi, WifiOff, Hash, Smile, LogIn } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 
 import { BASE_URL } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { io, Socket } from "socket.io-client";
+import { useNavigate } from "react-router-dom";
 
 interface ChatMessage {
   id: string | number;
@@ -22,26 +23,46 @@ const QUICK_REACTIONS = ["🔥", "👏", "😂", "💯", "🎮", "🏆", "😎",
 
 const ChatRoom = () => {
   const { profile, user } = useAuth();
-  const [socket, setSocket]       = useState<Socket | null>(null);
+  const navigate = useNavigate();
+  const socketRef = useRef<Socket | null>(null);
   const [messages, setMessages]   = useState<ChatMessage[]>([]);
   const [input, setInput]         = useState("");
   const [online, setOnline]       = useState(0);
   const [connected, setConnected] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
+  const [connectionError, setConnectionError] = useState(false);
+  const hasJoinedRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef       = useRef<HTMLInputElement>(null);
 
+  // Connect socket once on mount
   useEffect(() => {
-    const s = io(BASE_URL, { transports: ["websocket", "polling"] });
+    const s = io(BASE_URL, {
+      transports: ["websocket", "polling"],
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1000,
+    });
 
     s.on("connect", () => {
       setConnected(true);
+      setConnectionError(false);
+      // If profile is already loaded, join immediately
       if (profile?.nickname && user?.id) {
         s.emit("join-chat", { nickname: profile.nickname, userId: user.id });
+        hasJoinedRef.current = true;
       }
     });
 
-    s.on("disconnect", () => setConnected(false));
+    s.on("disconnect", () => {
+      setConnected(false);
+      hasJoinedRef.current = false;
+    });
+
+    s.on("connect_error", () => {
+      setConnectionError(true);
+      setConnected(false);
+    });
 
     s.on("chat-history", (history: ChatMessage[]) => {
       setMessages(history);
@@ -53,8 +74,22 @@ const ChatRoom = () => {
 
     s.on("user-count", (count: number) => setOnline(count));
 
-    setSocket(s);
-    return () => { s.disconnect(); };
+    socketRef.current = s;
+
+    return () => {
+      s.disconnect();
+      socketRef.current = null;
+      hasJoinedRef.current = false;
+    };
+  }, []); // Connect only once on mount
+
+  // When profile loads after socket is already connected, join chat
+  useEffect(() => {
+    const s = socketRef.current;
+    if (s && s.connected && profile?.nickname && user?.id && !hasJoinedRef.current) {
+      s.emit("join-chat", { nickname: profile.nickname, userId: user.id });
+      hasJoinedRef.current = true;
+    }
   }, [profile?.nickname, user?.id]);
 
   // Auto-scroll
@@ -62,9 +97,10 @@ const ChatRoom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const sendMessage = () => {
-    if (!input.trim() || !socket || !connected) return;
-    socket.emit("send-message", {
+  const sendMessage = useCallback(() => {
+    const s = socketRef.current;
+    if (!input.trim() || !s || !connected) return;
+    s.emit("send-message", {
       message: input.trim(),
       nickname: profile?.nickname || "Player",
       userId: user?.id,
@@ -73,7 +109,7 @@ const ChatRoom = () => {
     setInput("");
     inputRef.current?.focus();
     setShowEmoji(false);
-  };
+  }, [input, connected, profile, user]);
 
   const handleKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -96,6 +132,24 @@ const ChatRoom = () => {
 
   const isMe = (msg: ChatMessage) => msg.userId === user?.id;
 
+  // Login guard — show a prompt if not logged in
+  if (!user) {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col items-center justify-center h-[calc(100vh-130px)] max-h-[700px]">
+        <div className="glass rounded-2xl p-8 border border-border/50 max-w-sm w-full text-center space-y-4">
+          <LogIn className="w-12 h-12 text-primary mx-auto" />
+          <h2 className="text-xl font-display font-bold text-foreground">Sign in to Chat</h2>
+          <p className="text-sm text-muted-foreground font-body">
+            Log in to join the global chat room and connect with other players!
+          </p>
+          <Button className="w-full bg-primary text-primary-foreground" onClick={() => navigate('/auth')}>
+            Log In Now
+          </Button>
+        </div>
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col h-[calc(100vh-130px)] max-h-[700px]">
       {/* Header */}
@@ -110,10 +164,13 @@ const ChatRoom = () => {
           <div>
             <h2 className="font-display font-bold text-foreground">Chat Room</h2>
             <div className="flex items-center gap-1.5">
-              {connected
-                ? <><Wifi className="w-3 h-3 text-emerald-400" /><span className="text-xs text-emerald-400 font-body">Live</span></>
-                : <><WifiOff className="w-3 h-3 text-destructive" /><span className="text-xs text-destructive font-body">Connecting…</span></>
-              }
+              {connectionError ? (
+                <><WifiOff className="w-3 h-3 text-destructive" /><span className="text-xs text-destructive font-body">Connection failed — retrying…</span></>
+              ) : connected ? (
+                <><Wifi className="w-3 h-3 text-emerald-400" /><span className="text-xs text-emerald-400 font-body">Live</span></>
+              ) : (
+                <><WifiOff className="w-3 h-3 text-yellow-400" /><span className="text-xs text-yellow-400 font-body">Connecting…</span></>
+              )}
             </div>
           </div>
         </div>

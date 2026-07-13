@@ -5,9 +5,9 @@ import ChessBoard from './ChessBoard';
 import { getAIMove, getHint, AI_CONFIGS, DIFFICULTY_LEVELS, DifficultyLevel } from './engine';
 import type { BoardTheme } from './ChessBoard';
 import MultiplayerLobby, { RoomSettings } from './MultiplayerLobby';
-import { useAuth } from '@/contexts/AuthContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { io, Socket } from 'socket.io-client';
-import { BASE_URL } from '@/lib/api';
+import { BASE_URL } from '../../lib/api';
 
 // Sound effects
 const playSound = (type: 'move'|'capture'|'check'|'castle'|'win'|'lose') => {
@@ -73,6 +73,8 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
   const [roomId, setRoomId] = useState<string | null>(null);
   const [opponentName, setOpponentName] = useState<string>('Opponent');
   const [currentRoom, setCurrentRoom] = useState<any>(null);
+  const [lobbyLoading, setLobbyLoading] = useState(false);
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
 
   const gameRef = useRef(game);
   gameRef.current = game;
@@ -82,7 +84,7 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
     if (!timerActive || phase !== 'playing') return;
     timerRef.current = setInterval(() => {
       setTimer(prev => {
-        const t = game.turn();
+        const t = gameRef.current.turn();
         const newTime = { ...prev, [t]: prev[t] - 1 };
         if (newTime[t] <= 0) {
           clearInterval(timerRef.current!);
@@ -96,7 +98,34 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
       });
     }, 1000);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [timerActive, phase, game.turn()]);
+  }, [timerActive, phase, playerColor, difficulty, onScore]);
+
+  const checkGameEnd = useCallback((g: Chess) => {
+    if (!g.isGameOver()) return false;
+    setTimerActive(false);
+    const config = AI_CONFIGS[difficulty];
+    if (g.isCheckmate()) {
+      const loser = g.turn();
+      if (loser !== playerColor) {
+        setGameResult('🎉 Checkmate - You Win!');
+        playSound('win');
+        onScore(config.xpReward, 'win');
+        setTotalXP(p => p + config.xpReward);
+      } else {
+        setGameResult('💀 Checkmate - You Lose!');
+        playSound('lose');
+      }
+    } else if (g.isDraw()) {
+      setGameResult('🤝 Draw!');
+      const drawXP = Math.round(config.xpReward * 0.3);
+      onScore(drawXP, 'draw');
+      setTotalXP(p => p + drawXP);
+    } else if (g.isStalemate()) {
+      setGameResult('🤝 Stalemate!');
+    }
+    setPhase('gameover');
+    return true;
+  }, [difficulty, playerColor, onScore]);
 
   // Online opponent move listener
   useEffect(() => {
@@ -144,6 +173,15 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
     };
   }, [socket, phase, mode, checkGameEnd]);
 
+  // Socket cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (socket) {
+        socket.disconnect();
+      }
+    };
+  }, [socket]);
+
   const formatTime = (s: number) => `${Math.floor(s/60)}:${(s%60).toString().padStart(2,'0')}`;
 
   const startGame = (m: GameMode, diff?: DifficultyLevel) => {
@@ -161,35 +199,10 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
     setTimerActive(true);
   };
 
-  const checkGameEnd = useCallback((g: Chess) => {
-    if (!g.isGameOver()) return false;
-    setTimerActive(false);
-    const config = AI_CONFIGS[difficulty];
-    if (g.isCheckmate()) {
-      const loser = g.turn();
-      if (loser !== playerColor) {
-        setGameResult('🎉 Checkmate - You Win!');
-        playSound('win');
-        onScore(config.xpReward, 'win');
-        setTotalXP(p => p + config.xpReward);
-      } else {
-        setGameResult('💀 Checkmate - You Lose!');
-        playSound('lose');
-      }
-    } else if (g.isDraw()) {
-      setGameResult('🤝 Draw!');
-      const drawXP = Math.round(config.xpReward * 0.3);
-      onScore(drawXP, 'draw');
-      setTotalXP(p => p + drawXP);
-    } else if (g.isStalemate()) {
-      setGameResult('🤝 Stalemate!');
-    }
-    setPhase('gameover');
-    return true;
-  }, [difficulty, playerColor, onScore]);
+
 
   const handleMove = useCallback((from: Square, to: Square, promotion?: string): boolean => {
-    const g = new Chess(game.fen());
+    const g = new Chess(gameRef.current.fen());
     try {
       const move = g.move({ from, to, promotion: (promotion || 'q') as any });
       if (!move) return false;
@@ -216,9 +229,10 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
         const config = AI_CONFIGS[difficulty];
         const delay = config.thinkTimeMs[0] + Math.random() * (config.thinkTimeMs[1] - config.thinkTimeMs[0]);
         setTimeout(() => {
-          const aiMove = getAIMove(g.fen(), difficulty);
+          const currentFen = gameRef.current.fen();
+          const aiMove = getAIMove(currentFen, difficulty);
           if (aiMove) {
-            const g2 = new Chess(g.fen());
+            const g2 = new Chess(currentFen);
             g2.move(aiMove);
             setGame(g2);
             setLastMove({ from: aiMove.from as Square, to: aiMove.to as Square });
@@ -233,7 +247,7 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
       }
       return true;
     } catch { return false; }
-  }, [game, mode, difficulty, playerColor, checkGameEnd]);
+  }, [mode, difficulty, playerColor, checkGameEnd, socket, roomId]);
 
   const handleUndo = () => {
     if (mode === 'online') return; // Cannot undo in online mode
@@ -370,51 +384,78 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
 
   // ─── LOBBY ────────────────────────────────────────────────
   if (phase === 'lobby') {
+    // Helper: get or create a connected socket
+    const getOrCreateSocket = (): Socket => {
+      if (socket && socket.connected) return socket;
+      if (socket) { socket.disconnect(); }
+      const s = io(BASE_URL, { transports: ["websocket", "polling"], reconnection: true, reconnectionAttempts: 5 });
+      
+      s.on("chess-room-created", ({ roomId, room }: any) => {
+        setRoomId(roomId);
+        setCurrentRoom(room);
+        setLobbyLoading(false);
+        setLobbyError(null);
+      });
+
+      s.on("chess-game-start", ({ roomId, players, fen, timeControl }: any) => {
+        const me = players.find((p:any) => p.id === s.id);
+        const opp = players.find((p:any) => p.id !== s.id);
+        setOpponentName(opp?.nickname || 'Opponent');
+        setPlayerColor(me?.color || 'w');
+        setFlipped(me?.color === 'b');
+        setRoomId(roomId);
+        setLobbyLoading(false);
+        setLobbyError(null);
+        startGame('online');
+        setTimer({ w: timeControl, b: timeControl });
+      });
+
+      s.on("chess-error", (err: any) => {
+        setLobbyLoading(false);
+        setLobbyError(err.message || 'Connection error');
+      });
+
+      s.on("connect_error", () => {
+        setLobbyLoading(false);
+        setLobbyError('Failed to connect to server. Please try again.');
+      });
+
+      setSocket(s);
+      return s;
+    };
+
     return (
       <MultiplayerLobby 
         currentRoom={currentRoom}
-        onCancel={() => setPhase('menu')}
+        loading={lobbyLoading}
+        error={lobbyError}
+        onCancel={() => {
+          setPhase('menu');
+          setCurrentRoom(null);
+          setRoomId(null);
+          setLobbyLoading(false);
+          setLobbyError(null);
+          if (socket) { socket.disconnect(); setSocket(null); }
+        }}
         onCreateRoom={(settings) => {
-          if (!socket) {
-            const s = io(BASE_URL, { transports: ["websocket", "polling"] });
-            setSocket(s);
+          setLobbyLoading(true);
+          setLobbyError(null);
+          const s = getOrCreateSocket();
+          const doCreate = () => {
             s.emit("chess-create-room", { userId: user?.id, nickname: profile?.nickname || 'Player', timeControl: settings.timeControl, settings });
-            
-            s.on("chess-room-created", ({ roomId, room }) => {
-              setRoomId(roomId);
-              setCurrentRoom(room);
-            });
-            
-            s.on("chess-game-start", ({ roomId, players, fen, timeControl }) => {
-              const me = players.find((p:any) => p.id === s.id);
-              const opp = players.find((p:any) => p.id !== s.id);
-              setOpponentName(opp?.nickname || 'Opponent');
-              setPlayerColor(me?.color || 'w');
-              setFlipped(me?.color === 'b');
-              startGame('online');
-              setTimer({ w: timeControl, b: timeControl });
-            });
-          }
+          };
+          if (s.connected) { doCreate(); }
+          else { s.on("connect", doCreate); }
         }}
         onJoinRoom={(code) => {
-          if (!socket) {
-            const s = io(BASE_URL, { transports: ["websocket", "polling"] });
-            setSocket(s);
+          setLobbyLoading(true);
+          setLobbyError(null);
+          const s = getOrCreateSocket();
+          const doJoin = () => {
             s.emit("chess-join-room", { roomId: code, userId: user?.id, nickname: profile?.nickname || 'Player' });
-            
-            s.on("chess-game-start", ({ roomId, players, fen, timeControl }) => {
-              const me = players.find((p:any) => p.id === s.id);
-              const opp = players.find((p:any) => p.id !== s.id);
-              setOpponentName(opp?.nickname || 'Opponent');
-              setPlayerColor(me?.color || 'b');
-              setFlipped(me?.color === 'b');
-              setRoomId(roomId);
-              startGame('online');
-              setTimer({ w: timeControl, b: timeControl });
-            });
-
-            s.on("chess-error", (err) => alert(err.message));
-          }
+          };
+          if (s.connected) { doJoin(); }
+          else { s.on("connect", doJoin); }
         }}
       />
     );
@@ -510,7 +551,7 @@ export default function ChessGame({ level, onScore, onLevelUp }: Props) {
         onMove={handleMove}
         flipped={flipped}
         boardTheme={boardTheme}
-        disabled={aiThinking || phase !== 'playing' || (mode === 'computer' && game.turn() !== playerColor)}
+        disabled={aiThinking || phase !== 'playing' || ((mode === 'computer' || mode === 'online') && game.turn() !== playerColor)}
         lastMove={lastMove}
         hintSquare={hintSquare}
         hintTarget={hintTarget}
